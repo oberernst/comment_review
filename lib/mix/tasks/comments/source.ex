@@ -87,7 +87,7 @@ defmodule Mix.Tasks.Comments.Source do
 
   defp collect({:@, meta, [{name, _meta, [argument]}]} = node, acc) when name in @docs do
     case string(argument) do
-      {line, delimiter, content} -> {node, [{:doc, line, delimiter, content} | acc]}
+      {line, delimiter, content} -> {node, [{:doc, name, line, delimiter, content} | acc]}
       nil -> {node, [{:attribute, meta[:line]} | acc]}
     end
   end
@@ -246,10 +246,10 @@ defmodule Mix.Tasks.Comments.Source do
     end
   end
 
-  defp doc_units({line, delimiter, content}, lines) do
+  defp doc_units({name, line, delimiter, content}, lines) do
     numbered = body(line, delimiter, content, lines)
     {last, _raw} = List.last(numbered, {line, ""})
-    subject = subject(lines, last + 1)
+    subject = subject(name, line, last, lines)
 
     numbered
     |> Enum.reduce(%{fenced: false, margin: nil, listed: false, open: [], done: []}, &classify/2)
@@ -259,12 +259,16 @@ defmodule Mix.Tasks.Comments.Source do
     |> Enum.map(fn paragraph -> Unit.new(:doc, paragraph, subject: subject) end)
   end
 
+  defp subject(name, line, _last, lines) when name in [:moduledoc, :shortdoc] do
+    line..1//-1
+    |> Stream.map(&trimmed(lines, &1))
+    |> Enum.find(&String.starts_with?(&1, "defmodule"))
+  end
+
   # Specs, attributes and blank lines may sit between a docstring and the
   # definition it documents.
-  defp subject(lines, number) do
-    number
-    |> Stream.iterate(&(&1 + 1))
-    |> Stream.take(20)
+  defp subject(_name, _line, last, lines) do
+    (last + 1)..(last + 20)
     |> Stream.map(&trimmed(lines, &1))
     |> Enum.find(&(&1 =~ @definition))
   end

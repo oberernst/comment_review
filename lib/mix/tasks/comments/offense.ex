@@ -1,5 +1,5 @@
 defmodule Mix.Tasks.Comments.Offense do
-  @moduledoc "One finding: the file and line, the check it failed, the message and an excerpt of the unit."
+  @moduledoc "A unit that failed a check, with an excerpt of its text."
 
   @enforce_keys [:file, :line, :check, :message, :excerpt]
   defstruct [:file, :line, :check, :message, :excerpt]
