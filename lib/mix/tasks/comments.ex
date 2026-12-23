@@ -3,6 +3,7 @@ defmodule Mix.Tasks.Comments do
 
   alias Mix.Tasks.Comments.Check
   alias Mix.Tasks.Comments.Offense
+  alias Mix.Tasks.Comments.Source
   alias Mix.Tasks.Comments.Unit
 
   @shortdoc "Reviews comments and documentation against the source conventions"
@@ -10,7 +11,6 @@ defmodule Mix.Tasks.Comments do
   @default_paths ~w(lib test config mix.exs)
   @comment_words 35
   @doc_words 40
-  @fence ~s(""")
 
   @moduledoc """
   Reviews every comment and documentation string under the given roots.
@@ -80,7 +80,6 @@ defmodule Mix.Tasks.Comments do
   @definition ~r/^(@doc\b|@spec\b|def\s|defdelegate\s)/
   @directive ~r/^(credo:|sobelow_skip|coveralls-ignore|dialyzer)/
   @attribute ~r/^@([a-z_]+)\s+(?:\d|:timer\.)/
-  @doc_attribute ~r/^@(module|type)?doc\s/
   @durations ~w(interval timeout period cooldown backoff retention delay ttl)
   @units ~w(ns us ms s min h d nanoseconds microseconds milliseconds seconds minutes hours days weeks months)
 
@@ -144,11 +143,9 @@ defmodule Mix.Tasks.Comments do
   @doc "Every offense in one file's `source`, ordered by line."
   @spec review(String.t(), String.t()) :: [Offense.t()]
   def review(file, source) do
-    scanned = scan(source)
-    code = code_lines(scanned)
-    units = units(scanned)
-    prose = Enum.flat_map(units, &prose_offenses(file, &1, code))
-    durations = duration_offenses(file, code)
+    parsed = Source.parse(file, source)
+    prose = Enum.flat_map(parsed.units, &prose_offenses(file, &1))
+    durations = duration_offenses(file, parsed.attributes)
 
     prose
     |> Enum.concat(durations)
@@ -159,12 +156,13 @@ defmodule Mix.Tasks.Comments do
     cond do
       String.ends_with?(root, ".ex") -> [root]
       String.ends_with?(root, ".exs") -> [root]
+      String.ends_with?(root, ".heex") -> [root]
       true -> walk(root)
     end
   end
 
   defp walk(root) do
-    ~w(**/*.ex **/*.exs)
+    ~w(**/*.ex **/*.exs **/*.heex)
     |> Enum.flat_map(fn pattern -> expand(root, pattern) end)
     |> Enum.sort()
   end
@@ -181,161 +179,7 @@ defmodule Mix.Tasks.Comments do
     review(path, source)
   end
 
-  # Classifies every line as prose, code or skipped, tracking the heredoc and
-  # fenced-block state a `#` or a paragraph is read against.
-  defp scan(source) do
-    source
-    |> String.split("\n")
-    |> Enum.with_index(1)
-    |> Enum.reduce(%{state: :code, margin: nil, last: :none, lines: []}, &classify/2)
-    |> Map.fetch!(:lines)
-    |> Enum.reverse()
-  end
-
-  defp classify({raw, number}, %{state: :code} = acc) do
-    trimmed = String.trim(raw)
-
-    cond do
-      doc_open?(trimmed) -> %{acc | state: :doc, margin: nil, last: :none}
-      doc_single?(trimmed) -> push(acc, number, :doc, doc_text(trimmed), :prose)
-      comment?(trimmed) -> push(acc, number, :comment, comment_text(trimmed), :prose)
-      heredoc_open?(trimmed) -> %{acc | state: :string}
-      true -> push(acc, number, :code, trimmed, :none)
-    end
-  end
-
-  defp classify({raw, number}, %{state: :string} = acc) do
-    trimmed = String.trim(raw)
-
-    if String.starts_with?(trimmed, @fence) do
-      %{acc | state: :code}
-    else
-      push(acc, number, :code, "", :none)
-    end
-  end
-
-  defp classify({raw, number}, %{state: :fenced} = acc) do
-    trimmed = String.trim(raw)
-
-    if String.starts_with?(trimmed, "```") do
-      %{acc | state: :doc}
-    else
-      push(acc, number, :break, "", :none)
-    end
-  end
-
-  defp classify({raw, number}, %{state: :doc} = acc) do
-    trimmed = String.trim(raw)
-
-    cond do
-      trimmed == @fence -> %{acc | state: :code, margin: nil}
-      String.starts_with?(trimmed, "```") -> %{acc | state: :fenced}
-      separator?(trimmed) -> push(acc, number, :break, "", :none)
-      bullet?(trimmed) -> bullet(acc, raw, number, trimmed)
-      sample?(raw, acc) -> push(acc, number, :break, "", :none)
-      true -> prose(acc, raw, number, trimmed)
-    end
-  end
-
-  defp bullet(acc, raw, number, trimmed) do
-    text = String.trim_leading(trimmed, "* ")
-
-    acc
-    |> margin(raw)
-    |> push(number, :break, "", :none)
-    |> push(number, :doc, text, :bullet)
-  end
-
-  defp prose(acc, raw, number, trimmed) do
-    acc
-    |> margin(raw)
-    |> push(number, :doc, trimmed, :prose)
-  end
-
-  defp margin(%{margin: nil} = acc, raw) do
-    %{acc | margin: indent(raw)}
-  end
-
-  defp margin(acc, _raw), do: acc
-
-  defp push(acc, number, kind, text, last) do
-    %{acc | lines: [{number, kind, text} | acc.lines], last: last}
-  end
-
-  defp indent(raw) do
-    trimmed = String.trim_leading(raw)
-
-    String.length(raw) - String.length(trimmed)
-  end
-
-  defp sample?(_raw, %{margin: nil}), do: false
-  defp sample?(_raw, %{last: :bullet}), do: false
-
-  defp sample?(raw, %{margin: margin}) do
-    indent(raw) >= margin + 4
-  end
-
-  defp bullet?(trimmed), do: String.starts_with?(trimmed, "* ")
-
-  # A blank line, a heading and an `iex>` prompt each end a paragraph.
-  defp separator?(""), do: true
-
-  defp separator?(trimmed) do
-    Enum.any?(~w(iex> ...> #), &String.starts_with?(trimmed, &1))
-  end
-
-  defp comment?(trimmed) do
-    String.starts_with?(trimmed, "#") and not String.starts_with?(trimmed, "#!")
-  end
-
-  defp comment_text(trimmed) do
-    trimmed
-    |> String.trim_leading("#")
-    |> String.trim()
-  end
-
-  defp doc_open?(trimmed) do
-    trimmed =~ @doc_attribute and String.ends_with?(trimmed, @fence)
-  end
-
-  defp doc_single?(trimmed) do
-    trimmed =~ @doc_attribute and String.contains?(trimmed, ~s("))
-  end
-
-  defp doc_text(trimmed) do
-    trimmed
-    |> String.replace(@doc_attribute, "")
-    |> String.trim()
-    |> String.trim("~S")
-    |> String.trim(~s("))
-  end
-
-  defp heredoc_open?(trimmed), do: String.ends_with?(trimmed, @fence)
-
-  defp units(scanned) do
-    scanned
-    |> Enum.chunk_by(fn {_number, kind, _text} -> kind in [:comment, :doc] end)
-    |> Enum.filter(&prose_run?/1)
-    |> Enum.map(&unit/1)
-  end
-
-  defp prose_run?([{_number, kind, _text} | _rest]), do: kind in [:comment, :doc]
-
-  defp unit(run) do
-    {first, kind, _text} = hd(run)
-    {last, _kind, _text} = List.last(run)
-    text = Enum.map_join(run, " ", fn {_number, _kind, text} -> text end)
-
-    %Unit{kind: kind, line: first, last: last, text: text}
-  end
-
-  defp code_lines(scanned) do
-    scanned
-    |> Enum.filter(fn {_number, kind, _text} -> kind == :code end)
-    |> Map.new(fn {number, _kind, text} -> {number, text} end)
-  end
-
-  defp prose_offenses(file, unit, code) do
+  defp prose_offenses(file, unit) do
     [
       register(file, unit),
       causal_chain(file, unit),
@@ -347,7 +191,7 @@ defmodule Mix.Tasks.Comments do
       addressee(file, unit),
       marker(file, unit),
       commented_code(file, unit),
-      doc_channel(file, unit, code)
+      doc_channel(file, unit)
     ]
     |> Enum.concat()
   end
@@ -453,18 +297,15 @@ defmodule Mix.Tasks.Comments do
     end
   end
 
-  defp doc_channel(file, %Unit{kind: :comment} = unit, code) do
-    next = unit.last + 1
-    following = Map.get(code, next, "")
-
-    (following =~ @definition and not (unit.text =~ @directive))
+  defp doc_channel(file, %Unit{kind: :comment, trailing: false, subject: <<_, _::binary>>} = unit) do
+    (unit.subject =~ @definition and not (unit.text =~ @directive))
     |> when_true(file, unit, :doc_channel, "documentation above a public definition")
   end
 
-  defp doc_channel(_file, _unit, _code), do: []
+  defp doc_channel(_file, _unit), do: []
 
-  defp duration_offenses(file, code) do
-    code
+  defp duration_offenses(file, attributes) do
+    attributes
     |> Enum.filter(&unitless?/1)
     |> Enum.map(fn {number, text} -> attribute_offense(file, number, text) end)
   end
