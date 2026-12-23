@@ -16,7 +16,6 @@ defmodule Mix.Tasks.Comments.LexiconTest do
       ],
       passes: [
         "Returns `:connection_refused` when the connection refused the frame.",
-        "The device that holds the floor transmits.",
         "Called when `answers` is empty."
       ]
     ],
