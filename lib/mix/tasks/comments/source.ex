@@ -6,6 +6,7 @@ defmodule Mix.Tasks.Comments.Source do
   templates of an `.ex` or `.exs` file. A `.heex` file is one template.
   """
 
+  alias Mix.Tasks.Comments.Scope
   alias Mix.Tasks.Comments.Unit
 
   @enforce_keys [:units]
@@ -40,7 +41,11 @@ defmodule Mix.Tasks.Comments.Source do
     docs = grouped |> Map.get(:doc, []) |> Enum.flat_map(&doc_units(&1, lines))
     templates = grouped |> Map.get(:template, []) |> Enum.flat_map(&template_units(&1, lines))
     comments = comment_units(comments, lines)
-    units = Enum.sort_by(docs ++ templates ++ comments, & &1.line)
+
+    units =
+      (docs ++ templates ++ comments)
+      |> Enum.sort_by(& &1.line)
+      |> scoped(Scope.spans(quoted), lines, prose_lines(grouped, comments, lines))
 
     attributes =
       grouped
@@ -49,6 +54,21 @@ defmodule Mix.Tasks.Comments.Source do
       |> Enum.sort()
 
     %__MODULE__{units: units, attributes: attributes}
+  end
+
+  defp scoped(units, spans, lines, prose_lines) do
+    Enum.map(units, fn unit -> %{unit | code: Scope.code(unit, spans, lines, prose_lines)} end)
+  end
+
+  defp prose_lines(grouped, comments, lines) do
+    leading = for unit <- comments, not unit.trailing, number <- unit.line..unit.last, do: number
+
+    documented =
+      for {_name, line, delimiter, content} <- Map.get(grouped, :doc, []),
+          {number, _raw} <- [{line, ""} | body(line, delimiter, content, lines)],
+          do: number
+
+    MapSet.new(leading ++ documented)
   end
 
   defp quoted(file, source) do
@@ -256,7 +276,7 @@ defmodule Mix.Tasks.Comments.Source do
     |> close()
     |> Map.fetch!(:done)
     |> Enum.reverse()
-    |> Enum.map(fn paragraph -> Unit.new(:doc, paragraph, subject: subject) end)
+    |> Enum.map(fn paragraph -> Unit.new(:doc, paragraph, subject: subject, attribute: name) end)
   end
 
   defp subject(name, line, _last, lines) when name in [:moduledoc, :shortdoc] do

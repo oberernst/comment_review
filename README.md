@@ -13,7 +13,7 @@ SWE-061 covers a whole coding standard, and this tool covers its comment clause.
 ```elixir
 def deps do
   [
-    {:comment_review, github: "oberernst/comment_review", tag: "v0.2.0", only: [:dev, :test], runtime: false}
+    {:comment_review, github: "oberernst/comment_review", tag: "v0.2.1", only: [:dev, :test], runtime: false}
   ]
 end
 ```
@@ -94,6 +94,8 @@ Indented samples, fenced blocks, tables and `iex>` lines are skipped. The word c
 | `participle` | a trailing ", ensuring …" or ", allowing …" |
 | `parallelism` | "not only", "not just", "isn't X, it's Y", "no X, no Y" |
 | `symbol` | arrows, pictographs, curly quotes |
+
+`personification` lets "carries" and "holds" pass when the code the unit describes uses that verb. The code of a `@moduledoc` is its module, the code of a `@doc` is its function, and the code of a comment is the function around it or the definition under it.
 
 ### Sentence
 

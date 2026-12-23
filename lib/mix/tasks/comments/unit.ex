@@ -4,12 +4,25 @@ defmodule Mix.Tasks.Comments.Unit do
   comment, or one paragraph or list entry of a documentation string.
 
   `text` joins the lines of the unit. `prose` is the text without inline code
-  and quotations, and the lexicons read it. `subject` is the source line the
-  unit describes.
+  and quotations, and the lexicons read it.
+
+  `subject` is the source line the unit describes, and `code` is all the code it
+  describes. `attribute` names the attribute that contains the unit.
   """
 
   @enforce_keys [:kind, :line, :last, :text]
-  defstruct [:kind, :line, :last, :text, :subject, prose: "", lines: [], trailing: false]
+  defstruct [
+    :kind,
+    :line,
+    :last,
+    :text,
+    :subject,
+    :attribute,
+    prose: "",
+    code: "",
+    lines: [],
+    trailing: false
+  ]
 
   @type t :: %__MODULE__{
           kind: :comment | :doc,
@@ -19,6 +32,8 @@ defmodule Mix.Tasks.Comments.Unit do
           prose: String.t(),
           lines: [String.t()],
           subject: String.t() | nil,
+          attribute: atom(),
+          code: String.t(),
           trailing: boolean()
         }
 

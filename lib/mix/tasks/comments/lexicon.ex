@@ -3,7 +3,12 @@ defmodule Mix.Tasks.Comments.Lexicon do
   The phrases each lexical check reports.
 
   A pattern reads the prose of a unit, which has no inline code and no
-  quotations. A unit is reported once per check, under the first pattern that
+  quotations.
+
+  An `:except` pattern reads the code the unit describes, and a match there lets
+  the unit pass.
+
+  A unit is reported once per check, under the first pattern that
   matches.
   """
 
@@ -77,10 +82,14 @@ defmodule Mix.Tasks.Comments.Lexicon do
        "a signpost"}
     ],
     personification: [
-      {~r/\b(answers|answering|carries|carrying|refuses|refusing|hands|stays|staying|knows|sees|wants|thinks|believes|remembers|trusts|cares|buys|earns|rides|speaks|asks|tells|says|decides)\b/i,
+      {~r/\b(answers|answering|refuses|refusing|hands|stays|staying|knows|sees|wants|thinks|believes|remembers|trusts|cares|buys|earns|rides|speaks|asks|tells|says|decides)\b/i,
        "code cast as a person"},
       {~r/(?<!connection )\brefused\b/i, "code cast as a person"},
-      {~r/\b(holds|holding)\b(?! the floor)/i, "code cast as a person"}
+      # The code can name either verb, as a floor holder or a carried value does.
+      {~r/\b(carries|carrying)\b/i, "code cast as a person",
+       except: ~r/(?<![A-Za-z])(?i:carr(y|ies|ied|ying))|(?<=[a-z])Carr(y|ies|ied|ying)/},
+      {~r/\b(holds|holding)\b/i, "code cast as a person",
+       except: ~r/(?<![A-Za-z])(?i:hold|held)|(?<=[a-z])(Hold|Held)/}
     ],
     vocabulary: [
       {~r/\b(additionally|furthermore|moreover|delv(?:e|es|ing)|robust(?:ly|ness)?|seamless(?:ly)?|comprehensive(?:ly)?|crucial(?:ly)?|pivotal|intrica(?:te|cies|cy)|meticulous(?:ly)?|tapestry|testament|showcas(?:e|es|ing)|foster(?:s|ing)?|garner(?:s|ed)?|bolster(?:s|ed)?|vibrant|holistic(?:ally)?|nuanced?|multifaceted|paradigm|synergy|interplay|leverag(?:e|es|ed|ing)|streamlin(?:e|es|ed|ing)|empower(?:s|ing)?|facilitat(?:e|es|ing)|underscor(?:es|ing) (?:the|its|how|that)|align(?:s|ed)? with|resonat\w+)\b/i,
@@ -148,16 +157,22 @@ defmodule Mix.Tasks.Comments.Lexicon do
   @doc "Each check `unit` fails, with the message naming the matched text."
   @spec matches(Unit.t()) :: [{atom(), String.t()}]
   def matches(unit) do
-    Enum.flat_map(@lexicons, fn {check, patterns} -> match(check, patterns, unit.prose) end)
+    Enum.flat_map(@lexicons, fn {check, patterns} -> match(check, patterns, unit) end)
   end
 
-  defp match(check, patterns, prose) do
-    Enum.find_value(patterns, [], fn {pattern, kind} ->
-      case Regex.run(pattern, prose) do
-        nil -> nil
-        [found | _groups] -> [{check, message(kind, found)}]
-      end
-    end)
+  defp match(check, patterns, unit) do
+    Enum.find_value(patterns, [], fn pattern -> found(check, pattern, unit) end)
+  end
+
+  defp found(check, {pattern, kind, except: allowed}, unit) do
+    if unit.code =~ allowed, do: nil, else: found(check, {pattern, kind}, unit)
+  end
+
+  defp found(check, {pattern, kind}, unit) do
+    case Regex.run(pattern, unit.prose) do
+      nil -> nil
+      [found | _groups] -> [{check, message(kind, found)}]
+    end
   end
 
   defp message(kind, found) do
