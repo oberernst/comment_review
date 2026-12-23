@@ -1,6 +1,8 @@
 defmodule Mix.Tasks.CommentsTest do
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureIO
+
   alias Mix.Tasks.Comments
   alias Mix.Tasks.Comments.Check
   alias Mix.Tasks.Comments.Offense
@@ -343,20 +345,12 @@ defmodule Mix.Tasks.CommentsTest do
       ids = Enum.map(Comments.checks(), & &1.id)
 
       assert Enum.sort(ids) ==
-               Enum.sort([
-                 :addressee,
-                 :aside,
-                 :causal_chain,
-                 :commented_code,
-                 :divider,
-                 :doc_channel,
-                 :duration_unit,
-                 :justification,
-                 :length,
-                 :marker,
-                 :register,
-                 :semicolon
-               ])
+               ~w(addressee aside caller causal_chain colon_list commented_code copula
+                  divider doc_channel duration_unit emphasis filler first_person idiom
+                  intensifier justification language length marker narration parallelism
+                  participle personification placeholder provenance question register
+                  repeated_word restatement semicolon signpost suppression symbol temporal
+                  vague vocabulary)a
 
       assert Enum.all?(Comments.checks(), &is_binary(&1.title))
     end
@@ -376,6 +370,22 @@ defmodule Mix.Tasks.CommentsTest do
 
       assert [%Offense{check: :register}] = Comments.review_paths([dir])
       assert Comments.review_paths([dir], [fixture]) == []
+    end
+  end
+
+  describe "run/1" do
+    @tag :tmp_dir
+    test "prints the matched text beside the excerpt", %{tmp_dir: dir} do
+      fixture = Path.join(dir, "fixture.exs")
+      File.write!(fixture, "# The endpoint answers a 404.\n")
+
+      printed =
+        capture_io(fn ->
+          assert_raise Mix.Error, "1 offenses in 1 files", fn -> Comments.run([fixture]) end
+        end)
+
+      assert printed =~ "code cast as a person: answers"
+      assert printed =~ "The endpoint answers a 404."
     end
   end
 

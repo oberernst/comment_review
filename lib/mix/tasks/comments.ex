@@ -2,7 +2,10 @@ defmodule Mix.Tasks.Comments do
   use Mix.Task
 
   alias Mix.Tasks.Comments.Check
+  alias Mix.Tasks.Comments.Lexicon
   alias Mix.Tasks.Comments.Offense
+  alias Mix.Tasks.Comments.Restatement
+  alias Mix.Tasks.Comments.Source
   alias Mix.Tasks.Comments.Unit
 
   @shortdoc "Reviews comments and documentation against the source conventions"
@@ -10,7 +13,6 @@ defmodule Mix.Tasks.Comments do
   @default_paths ~w(lib test config mix.exs)
   @comment_words 35
   @doc_words 40
-  @fence ~s(""")
 
   @moduledoc """
   Reviews every comment and documentation string under the given roots.
@@ -22,65 +24,28 @@ defmodule Mix.Tasks.Comments do
   a file, a line and the text that matched, and the task exits non-zero when it
   finds any.
 
-  A unit is one run of `#` lines, or one paragraph of a `@moduledoc`, `@doc` or
-  `@typedoc` string. Indented samples, fenced blocks and `iex>` lines carry
-  code, and the review skips them.
+  A unit is one run of `#` lines, one comment trailing code, one template
+  comment, or one paragraph or list entry of a `@moduledoc`, `@doc`,
+  `@typedoc` or `@shortdoc` string. Indented samples, fenced blocks, tables and
+  `iex>` lines are skipped.
 
-  ## Checks
-
-    * `register` — counterfactual, negated definition, prohibition, analogy,
-      comparison to a sibling module, reference to a prior implementation
-    * `causal_chain` — a second causal connective in one unit
-    * `semicolon` — clauses joined by a semicolon
-    * `aside` — a pair of em dashes inside one sentence
-    * `justification` — the vocabulary of design defence
-    * `length` — a comment past #{@comment_words} words, a paragraph past #{@doc_words}
-    * `divider` — a section divider
-    * `addressee` — the second person
-    * `marker` — a work marker left in the source
-    * `commented_code` — code behind a comment marker
-    * `doc_channel` — documentation in a comment above a public definition
-    * `duration_unit` — a duration attribute whose name omits its unit
-
-  `aside`, `divider`, `causal_chain`, `justification` and `length` are
-  derived: each holds at a rate near zero across 13 reference corpora,
-  339k words. `docs/comment-corpora.md` records the measurement.
-
-  `semicolon` is the weakest of those: two reference corpora and three
-  controls run above 2%.
-
-  `register`, `addressee` and `marker` are house policy. The reference set
-  breaks all three — Elixir core carries the register lexicon in 8.34% of
-  its units.
+  `docs/swe-061.md` maps each check to its source, and
+  `docs/comment-corpora.md` records the rate of each check in 13 reference
+  corpora. `checks/0` lists the checks.
   """
 
-  @register [
-    {~r/\bwould\b/i, "counterfactual"},
-    {~r/\brather than\b/i, "negated definition"},
-    {~r/,\s+not\b/i, "negated definition"},
-    {~r/\binstead of\b/i, "negated definition"},
-    {~r/\bnot an?\b/i, "negated definition"},
-    {~r/\bcannot\b/i, "negated definition"},
-    {~r/\bnever\b/i, "negated definition"},
-    {~r/\bunlike\b/i, "comparison to a sibling"},
-    {~r/\b(no longer|used to)\b/i, "prior implementation"},
-    {~r/\b(don't|do not|must not|resist)\b/i, "prohibition"},
-    {~r/\b(like an?|as if|think of)\b/i, "analogy"}
-  ]
-
   @causal ~r/(,\s+so\b|\bbecause\b|\bwhich is why\b|\bso that\b|\btherefore\b|\bhence\b)/i
-  @justification ~r/\b(deliberately|by design|on purpose|the whole point|the point of|the reason|genuinely|actually|for simplicity|the trick)\b/i
-  # A hyphenated compound naming a property (`read-your-writes`) addresses
-  # nobody.
-  @addressee ~r/(?<![-\w])(you|your|yours)(?![-\w])/i
-  @marker ~r/\b(TODO|FIXME|XXX|HACK)\b/
-  @divider ~r/(-{3,}|={3,}|\*{3,}|_{3,})/
+  @rule "(?:-{3,}|={3,}|\\*{3,}|_{3,}|~{3,}|\\+{3,}|[#]{3,}|[─━═]{2,})"
+  @divider Regex.compile!("^#{@rule}|#{@rule}$", "u")
   @sentence ~r/(?<=[.!?])\s+(?=[A-Z`*"'(])/
   @code_token ~r/(\|>|->|\bdefp?\b|=)/
   @definition ~r/^(@doc\b|@spec\b|def\s|defdelegate\s)/
   @directive ~r/^(credo:|sobelow_skip|coveralls-ignore|dialyzer)/
+  @resumption ~r/^(credo:enable|coveralls-ignore-stop)/
+  @suppression ~r/^@(dialyzer|sobelow_skip)\b/
+  @call ~r/^[\w.]+[!?]?\(.*\)$/
+  @markup ~r/^<\/?[a-z.:%]/i
   @attribute ~r/^@([a-z_]+)\s+(?:\d|:timer\.)/
-  @doc_attribute ~r/^@(module|type)?doc\s/
   @durations ~w(interval timeout period cooldown backoff retention delay ttl)
   @units ~w(ns us ms s min h d nanoseconds microseconds milliseconds seconds minutes hours days weeks months)
 
@@ -96,7 +61,31 @@ defmodule Mix.Tasks.Comments do
     %Check{id: :marker, title: "work lives in the tracker"},
     %Check{id: :commented_code, title: "the comment marker carries prose"},
     %Check{id: :doc_channel, title: "documentation belongs in @doc"},
-    %Check{id: :duration_unit, title: "a duration attribute names its unit"}
+    %Check{id: :duration_unit, title: "a duration attribute names its unit"},
+    %Check{id: :restatement, title: "a comment adds to the code"},
+    %Check{id: :suppression, title: "a suppressed check states its reason"},
+    %Check{id: :first_person, title: "the first person is absent"},
+    %Check{id: :placeholder, title: "the source has no elided or stand-in code"},
+    %Check{id: :provenance, title: "history lives in the commit log"},
+    %Check{id: :temporal, title: "a comment states what holds in the present"},
+    %Check{id: :caller, title: "a definition is described without its callers"},
+    %Check{id: :narration, title: "steps are left to the code"},
+    %Check{id: :signpost, title: "a sentence opens with its fact"},
+    %Check{id: :personification, title: "verbs describe code literally"},
+    %Check{id: :colon_list, title: "a sentence has a subject and a verb"},
+    %Check{id: :vocabulary, title: "plain words replace inflated ones"},
+    %Check{id: :copula, title: "\"is\" replaces \"serves as\""},
+    %Check{id: :participle, title: "a consequence is a separate sentence"},
+    %Check{id: :parallelism, title: "a statement omits what is ruled out"},
+    %Check{id: :idiom, title: "literal words replace idioms"},
+    %Check{id: :filler, title: "phrases are cut to their shortest form"},
+    %Check{id: :intensifier, title: "intensifiers are left out"},
+    %Check{id: :vague, title: "a comment is specific and certain"},
+    %Check{id: :emphasis, title: "capitals and exclamation marks are left out"},
+    %Check{id: :question, title: "a comment is a statement"},
+    %Check{id: :symbol, title: "words replace arrows, pictographs and typographic marks"},
+    %Check{id: :repeated_word, title: "a word is written once"},
+    %Check{id: :language, title: "comments are written in English"}
   ]
 
   @impl Mix.Task
@@ -126,8 +115,8 @@ defmodule Mix.Tasks.Comments do
   @doc """
   Every offense in the sources under `roots`.
 
-  A root names a file or a directory, and a directory is walked for `.ex` and
-  `.exs` sources. A file listed in `exclude` is skipped. The task reads that
+  A root names a file or a directory, and a directory is walked for `.ex`,
+  `.exs` and `.heex` sources. A file listed in `exclude` is skipped. The task reads that
   list from `comments: [exclude: [...]]` in the project config.
   """
   @spec review_paths([String.t()], [String.t()]) :: [Offense.t()]
@@ -144,14 +133,14 @@ defmodule Mix.Tasks.Comments do
   @doc "Every offense in one file's `source`, ordered by line."
   @spec review(String.t(), String.t()) :: [Offense.t()]
   def review(file, source) do
-    scanned = scan(source)
-    code = code_lines(scanned)
-    units = units(scanned)
-    prose = Enum.flat_map(units, &prose_offenses(file, &1, code))
-    durations = duration_offenses(file, code)
+    parsed = Source.parse(file, source)
+    prose = Enum.flat_map(parsed.units, &prose_offenses(file, &1))
+    durations = duration_offenses(file, parsed.attributes)
+    suppressions = suppression_offenses(file, parsed)
 
     prose
     |> Enum.concat(durations)
+    |> Enum.concat(suppressions)
     |> Enum.sort_by(& &1.line)
   end
 
@@ -159,12 +148,13 @@ defmodule Mix.Tasks.Comments do
     cond do
       String.ends_with?(root, ".ex") -> [root]
       String.ends_with?(root, ".exs") -> [root]
+      String.ends_with?(root, ".heex") -> [root]
       true -> walk(root)
     end
   end
 
   defp walk(root) do
-    ~w(**/*.ex **/*.exs)
+    ~w(**/*.ex **/*.exs **/*.heex)
     |> Enum.flat_map(fn pattern -> expand(root, pattern) end)
     |> Enum.sort()
   end
@@ -181,191 +171,30 @@ defmodule Mix.Tasks.Comments do
     review(path, source)
   end
 
-  # Classifies every line as prose, code or skipped, tracking the heredoc and
-  # fenced-block state a `#` or a paragraph is read against.
-  defp scan(source) do
-    source
-    |> String.split("\n")
-    |> Enum.with_index(1)
-    |> Enum.reduce(%{state: :code, margin: nil, last: :none, lines: []}, &classify/2)
-    |> Map.fetch!(:lines)
-    |> Enum.reverse()
-  end
-
-  defp classify({raw, number}, %{state: :code} = acc) do
-    trimmed = String.trim(raw)
-
-    cond do
-      doc_open?(trimmed) -> %{acc | state: :doc, margin: nil, last: :none}
-      doc_single?(trimmed) -> push(acc, number, :doc, doc_text(trimmed), :prose)
-      comment?(trimmed) -> push(acc, number, :comment, comment_text(trimmed), :prose)
-      heredoc_open?(trimmed) -> %{acc | state: :string}
-      true -> push(acc, number, :code, trimmed, :none)
-    end
-  end
-
-  defp classify({raw, number}, %{state: :string} = acc) do
-    trimmed = String.trim(raw)
-
-    if String.starts_with?(trimmed, @fence) do
-      %{acc | state: :code}
-    else
-      push(acc, number, :code, "", :none)
-    end
-  end
-
-  defp classify({raw, number}, %{state: :fenced} = acc) do
-    trimmed = String.trim(raw)
-
-    if String.starts_with?(trimmed, "```") do
-      %{acc | state: :doc}
-    else
-      push(acc, number, :break, "", :none)
-    end
-  end
-
-  defp classify({raw, number}, %{state: :doc} = acc) do
-    trimmed = String.trim(raw)
-
-    cond do
-      trimmed == @fence -> %{acc | state: :code, margin: nil}
-      String.starts_with?(trimmed, "```") -> %{acc | state: :fenced}
-      separator?(trimmed) -> push(acc, number, :break, "", :none)
-      bullet?(trimmed) -> bullet(acc, raw, number, trimmed)
-      sample?(raw, acc) -> push(acc, number, :break, "", :none)
-      true -> prose(acc, raw, number, trimmed)
-    end
-  end
-
-  defp bullet(acc, raw, number, trimmed) do
-    text = String.trim_leading(trimmed, "* ")
-
-    acc
-    |> margin(raw)
-    |> push(number, :break, "", :none)
-    |> push(number, :doc, text, :bullet)
-  end
-
-  defp prose(acc, raw, number, trimmed) do
-    acc
-    |> margin(raw)
-    |> push(number, :doc, trimmed, :prose)
-  end
-
-  defp margin(%{margin: nil} = acc, raw) do
-    %{acc | margin: indent(raw)}
-  end
-
-  defp margin(acc, _raw), do: acc
-
-  defp push(acc, number, kind, text, last) do
-    %{acc | lines: [{number, kind, text} | acc.lines], last: last}
-  end
-
-  defp indent(raw) do
-    trimmed = String.trim_leading(raw)
-
-    String.length(raw) - String.length(trimmed)
-  end
-
-  defp sample?(_raw, %{margin: nil}), do: false
-  defp sample?(_raw, %{last: :bullet}), do: false
-
-  defp sample?(raw, %{margin: margin}) do
-    indent(raw) >= margin + 4
-  end
-
-  defp bullet?(trimmed), do: String.starts_with?(trimmed, "* ")
-
-  # A blank line, a heading and an `iex>` prompt each end a paragraph.
-  defp separator?(""), do: true
-
-  defp separator?(trimmed) do
-    Enum.any?(~w(iex> ...> #), &String.starts_with?(trimmed, &1))
-  end
-
-  defp comment?(trimmed) do
-    String.starts_with?(trimmed, "#") and not String.starts_with?(trimmed, "#!")
-  end
-
-  defp comment_text(trimmed) do
-    trimmed
-    |> String.trim_leading("#")
-    |> String.trim()
-  end
-
-  defp doc_open?(trimmed) do
-    trimmed =~ @doc_attribute and String.ends_with?(trimmed, @fence)
-  end
-
-  defp doc_single?(trimmed) do
-    trimmed =~ @doc_attribute and String.contains?(trimmed, ~s("))
-  end
-
-  defp doc_text(trimmed) do
-    trimmed
-    |> String.replace(@doc_attribute, "")
-    |> String.trim()
-    |> String.trim("~S")
-    |> String.trim(~s("))
-  end
-
-  defp heredoc_open?(trimmed), do: String.ends_with?(trimmed, @fence)
-
-  defp units(scanned) do
-    scanned
-    |> Enum.chunk_by(fn {_number, kind, _text} -> kind in [:comment, :doc] end)
-    |> Enum.filter(&prose_run?/1)
-    |> Enum.map(&unit/1)
-  end
-
-  defp prose_run?([{_number, kind, _text} | _rest]), do: kind in [:comment, :doc]
-
-  defp unit(run) do
-    {first, kind, _text} = hd(run)
-    {last, _kind, _text} = List.last(run)
-    text = Enum.map_join(run, " ", fn {_number, _kind, text} -> text end)
-
-    %Unit{kind: kind, line: first, last: last, text: text}
-  end
-
-  defp code_lines(scanned) do
-    scanned
-    |> Enum.filter(fn {_number, kind, _text} -> kind == :code end)
-    |> Map.new(fn {number, _kind, text} -> {number, text} end)
-  end
-
-  defp prose_offenses(file, unit, code) do
+  defp prose_offenses(file, unit) do
     [
-      register(file, unit),
+      lexical(file, unit),
       causal_chain(file, unit),
       semicolon(file, unit),
       aside(file, unit),
-      justification(file, unit),
       length_budget(file, unit),
       divider(file, unit),
-      addressee(file, unit),
-      marker(file, unit),
       commented_code(file, unit),
-      doc_channel(file, unit, code)
+      restatement(file, unit),
+      suppression(file, unit),
+      doc_channel(file, unit)
     ]
     |> Enum.concat()
   end
 
-  defp register(file, unit) do
-    @register
-    |> Enum.find(fn {pattern, _kind} -> unit.text =~ pattern end)
-    |> registered(file, unit)
-  end
-
-  defp registered(nil, _file, _unit), do: []
-
-  defp registered({_pattern, kind}, file, unit) do
-    [offense(file, unit, :register, kind)]
+  defp lexical(file, unit) do
+    unit
+    |> Lexicon.matches()
+    |> Enum.map(fn {check, message} -> offense(file, unit, check, message) end)
   end
 
   defp causal_chain(file, unit) do
-    found = Regex.scan(@causal, unit.text)
+    found = Regex.scan(@causal, unit.prose)
 
     count = length(found)
 
@@ -374,14 +203,14 @@ defmodule Mix.Tasks.Comments do
   end
 
   defp semicolon(file, unit) do
-    unit.text
+    unit.prose
     |> String.contains?(";")
     |> when_true(file, unit, :semicolon, "clauses joined by a semicolon")
   end
 
   defp aside(file, unit) do
     @sentence
-    |> Regex.split(unit.text)
+    |> Regex.split(unit.prose)
     |> Enum.any?(&dashed?/1)
     |> when_true(file, unit, :aside, "a pair of em dashes inside one sentence")
   end
@@ -390,18 +219,6 @@ defmodule Mix.Tasks.Comments do
     parts = String.split(sentence, "—")
 
     length(parts) >= 3
-  end
-
-  defp justification(file, unit) do
-    matched = Regex.run(@justification, unit.text)
-
-    justified(matched, file, unit)
-  end
-
-  defp justified(nil, _file, _unit), do: []
-
-  defp justified([found | _rest], file, unit) do
-    [offense(file, unit, :justification, "design defence: #{found}")]
   end
 
   defp length_budget(file, unit) do
@@ -417,56 +234,83 @@ defmodule Mix.Tasks.Comments do
   defp budget(:doc), do: @doc_words
 
   defp divider(file, %Unit{kind: :comment} = unit) do
-    (unit.text =~ @divider)
+    unit.lines
+    |> Enum.any?(&(&1 =~ @divider))
     |> when_true(file, unit, :divider, "a section divider")
   end
 
   defp divider(_file, _unit), do: []
 
-  defp addressee(file, unit) do
-    (unit.text =~ @addressee)
-    |> when_true(file, unit, :addressee, "the second person")
-  end
-
-  defp marker(file, unit) do
-    (unit.text =~ @marker)
-    |> when_true(file, unit, :marker, "a work marker")
-  end
-
   defp commented_code(file, %Unit{kind: :comment} = unit) do
-    code?(unit.text)
+    unit.lines
+    |> Enum.join("\n")
+    |> code?()
     |> when_true(file, unit, :commented_code, "code behind a comment marker")
   end
 
   defp commented_code(_file, _unit), do: []
 
-  # Code that parses and carries a token prose has no use for. A function name
-  # inside a sentence parses too, and lacks the token.
+  # Prose can parse as Elixir, so a unit counts as code when it also contains an
+  # operator or is one complete call.
   defp code?(text) do
-    text =~ @code_token and parses?(text)
+    text =~ @markup or ((text =~ @code_token or text =~ @call) and parses?(text))
   end
 
   defp parses?(text) do
-    case Code.string_to_quoted(text) do
+    case Code.string_to_quoted(text, emit_warnings: false) do
       {:ok, _quoted} -> true
       {:error, _reason} -> false
     end
   end
 
-  defp doc_channel(file, %Unit{kind: :comment} = unit, code) do
-    next = unit.last + 1
-    following = Map.get(code, next, "")
-
-    (following =~ @definition and not (unit.text =~ @directive))
+  defp doc_channel(file, %Unit{kind: :comment, trailing: false, subject: <<_, _::binary>>} = unit) do
+    (unit.subject =~ @definition and not directed?(unit))
     |> when_true(file, unit, :doc_channel, "documentation above a public definition")
   end
 
-  defp doc_channel(_file, _unit, _code), do: []
+  defp doc_channel(_file, _unit), do: []
 
-  defp duration_offenses(file, code) do
-    code
+  defp directed?(unit), do: Enum.any?(unit.lines, &(&1 =~ @directive))
+
+  defp restatement(file, unit) do
+    unit
+    |> Restatement.restates?()
+    |> when_true(file, unit, :restatement, "every word is in the code it describes")
+  end
+
+  defp suppression(file, %Unit{kind: :comment} = unit) do
+    {directives, reasons} = Enum.split_with(unit.lines, &(&1 =~ @directive))
+    unexplained = Enum.reject(directives, &(&1 =~ @resumption))
+
+    (unexplained != [] and reasons == [])
+    |> when_true(file, unit, :suppression, "a suppressed check without its reason")
+  end
+
+  defp suppression(_file, _unit), do: []
+
+  defp suppression_offenses(file, parsed) do
+    explained = MapSet.new(parsed.units, & &1.last)
+
+    parsed.attributes
+    |> Enum.filter(fn {_number, text} -> text =~ @suppression end)
+    |> Enum.reject(fn {number, _text} -> (number - 1) in explained end)
+    |> Enum.map(fn {number, text} ->
+      attribute_offense(file, number, text, :suppression, "a suppressed check without its reason")
+    end)
+  end
+
+  defp duration_offenses(file, attributes) do
+    attributes
     |> Enum.filter(&unitless?/1)
-    |> Enum.map(fn {number, text} -> attribute_offense(file, number, text) end)
+    |> Enum.map(fn {number, text} ->
+      attribute_offense(
+        file,
+        number,
+        text,
+        :duration_unit,
+        "a duration attribute whose name omits its unit"
+      )
+    end)
   end
 
   defp unitless?({_number, text}) do
@@ -484,12 +328,12 @@ defmodule Mix.Tasks.Comments do
 
   defp united?(name), do: Enum.any?(@units, &String.ends_with?(name, "_" <> &1))
 
-  defp attribute_offense(file, number, text) do
+  defp attribute_offense(file, number, text, check, message) do
     %Offense{
       file: file,
       line: number,
-      check: :duration_unit,
-      message: "a duration attribute whose name omits its unit",
+      check: check,
+      message: message,
       excerpt: text
     }
   end
@@ -556,7 +400,7 @@ defmodule Mix.Tasks.Comments do
     site = "#{offense.file}:#{offense.line}"
     padded = String.pad_trailing(site, width)
 
-    Mix.shell().info(["  ", padded, "  ", :faint, offense.excerpt, :reset])
+    Mix.shell().info(["  ", padded, "  ", offense.message, "  ", :faint, offense.excerpt, :reset])
   end
 
   defp column(offenses) do

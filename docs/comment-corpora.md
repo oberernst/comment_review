@@ -67,6 +67,66 @@ and dies here is a rule worth knowing is contested.
 Bandit and Thousand Island alone would end the `semicolon` rule. Credo alone
 would halve both word budgets.
 
+## Every check, version 0.2.0
+
+Measured 2026-12-23 with the scanner of `mix comments` on the SHAs above. The
+scanner reads each list entry as a unit, so the set has 24,283 units and
+419,674 words. The controls are bandit `06f6dcf`, thousand_island `e92101b`,
+postgrex `46a77a5` and credo `e08ab67f`, 2,302 units. A rate is offenses per
+hundred units.
+
+| check | pooled | median | highest | controls |
+| --- | --- | --- | --- | --- |
+| `register` | 7.21% | 7.04% | 8.07% (elixir) | 8.47% |
+| `causal_chain` | 0.35% | 0.21% | 0.98% (realtime) | 0.7% |
+| `semicolon` | 1.06% | 1.32% | 3.84% (ex_unit) | 5.56% |
+| `aside` | 0.0% | 0.0% | 0.0% (realtime) | 0.0% |
+| `justification` | 0.54% | 0.49% | 0.99% (horde) | 1.04% |
+| `length` | 8.28% | 6.83% | 12.32% (horde) | 9.99% |
+| `divider` | 0.04% | 0.0% | 1.97% (horde) | 0.39% |
+| `addressee` | 9.01% | 10.88% | 16.95% (libcluster) | 3.48% |
+| `marker` | 0.73% | 0.47% | 2.79% (logger) | 0.83% |
+| `commented_code` | 0.12% | 0.0% | 0.26% (elixir) | 2.22% |
+| `doc_channel` | 1.15% | 0.63% | 3.67% (realtime) | 6.21% |
+| `duration_unit` | 0.13% | 0.0% | 2.82% (libcluster) | 0.3% |
+| `restatement` | 1.29% | 0.94% | 3.94% (livebook) | 1.04% |
+| `suppression` | 0.02% | 0.0% | 0.24% (realtime) | 0.17% |
+| `first_person` | 6.98% | 5.53% | 12.94% (livebook) | 6.99% |
+| `placeholder` | 0.02% | 0.0% | 0.04% (mix) | 0.04% |
+| `provenance` | 0.01% | 0.0% | 0.12% (realtime) | 0.04% |
+| `temporal` | 0.92% | 0.99% | 2.79% (logger) | 0.65% |
+| `caller` | 0.99% | 0.99% | 2.08% (ex_unit) | 0.48% |
+| `narration` | 0.39% | 0.29% | 6.21% (libcluster) | 0.04% |
+| `signpost` | 2.23% | 2.13% | 3.63% (livebook) | 1.82% |
+| `personification` | 0.52% | 0.47% | 2.2% (realtime) | 1.35% |
+| `colon_list` | 0.34% | 0.27% | 0.94% (oban) | 0.96% |
+| `vocabulary` | 0.45% | 0.41% | 0.86% (plug) | 0.17% |
+| `copula` | 0.11% | 0.0% | 0.43% (phoenix) | 0.09% |
+| `participle` | 0.31% | 0.29% | 0.64% (ex_unit) | 0.17% |
+| `parallelism` | 0.09% | 0.04% | 0.49% (horde) | 0.04% |
+| `idiom` | 0.11% | 0.09% | 0.26% (phoenix_live_view) | 0.04% |
+| `filler` | 0.82% | 0.73% | 2.96% (horde) | 1.48% |
+| `intensifier` | 0.86% | 0.92% | 1.13% (libcluster) | 0.74% |
+| `vague` | 0.64% | 0.62% | 5.65% (libcluster) | 0.61% |
+| `emphasis` | 0.15% | 0.0% | 0.34% (ecto) | 0.7% |
+| `question` | 0.05% | 0.0% | 0.16% (phoenix_live_view) | 0.09% |
+| `symbol` | 0.11% | 0.0% | 1.1% (realtime) | 0.04% |
+| `repeated_word` | 0.09% | 0.05% | 0.42% (oban) | 0.04% |
+| `language` | 0.0% | 0.0% | 0.0% (realtime) | 0.0% |
+
+The p90 of a comment is 35 words and the p90 of a doc unit is 37, against
+budgets of 35 and 40.
+
+Checks with a pooled rate under 0.6% are uncommon in the reference set:
+`personification`, `vocabulary`, `colon_list`, `participle`, `emphasis`,
+`commented_code`, `symbol`, `idiom`, `copula`, `parallelism`,
+`repeated_word`, `question`, `divider`, `placeholder`, `suppression`,
+`provenance`, `narration` and `language`.
+
+House policy covers `first_person`, `signpost`, `caller`, `temporal`,
+`filler`, `intensifier`, `vague` and `restatement`. The reference set breaks
+each of them at 0.6% or more. `restatement` rests on SEL-94-003 section 2.3.
+
 ## What each check rests on
 
 **Derived** — near zero across all thirteen, and across the controls too:
